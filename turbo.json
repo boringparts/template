@@ -49,7 +49,6 @@
       "tags": ["quality:light"]
     },
     "//#verule": {
-      "inputs": ["$TURBO_DEFAULT$", "packages/**"],
       "outputs": [],
       "tags": ["quality:light"]
     },

@@ -89,6 +89,43 @@ export const noHostInference = defineRule({
       });
     }
 
+    const destructures = await ctx.findSyntax({
+      files,
+      kinds: ["VariableDeclaration"],
+      textIncludes: ["env"],
+    });
+    for (const node of destructures) {
+      if (
+        !node.initializer ||
+        !/^\s*\{[^}]*?[,{]\s*env\s*(?=[:,}=])/u.test(`{${node.text}`)
+      )
+        continue;
+      const [receiver] = await ctx.resolveDeclarations([node.initializer], {
+        select: { name: true, location: true },
+      });
+      if (
+        receiver?.name !== "process" ||
+        !/(?:^|\/)@types\/node\/(?:process|globals)\.d\.ts$/u.test(
+          receiver.location?.file ?? "",
+        )
+      )
+        continue;
+      if (
+        environmentAccesses.some(
+          ({ location }) =>
+            location.file === node.location.file &&
+            node.location.start <= location.start &&
+            location.end <= node.location.end,
+        )
+      )
+        continue;
+      ctx.report({
+        at: node.location,
+        message:
+          "Receive environment values explicitly instead of reading process.env.",
+      });
+    }
+
     const calls = await ctx.findSyntax({
       files,
       kinds: ["CallExpression", "NewExpression"],
@@ -99,6 +136,62 @@ export const noHostInference = defineRule({
         select: { location: true, name: true },
       },
     );
+    const cwdMembers = await ctx.findSyntax({
+      files,
+      kinds: ["PropertyAccessExpression"],
+      textIncludes: ["cwd"],
+    });
+    const cwdDeclarations = await ctx.resolveDeclarations(
+      cwdMembers.map(({ ref }) => ref),
+      {
+        select: { location: true, name: true },
+      },
+    );
+    const cwdValues = cwdMembers.filter((_, i) => {
+      const declaration = cwdDeclarations[i];
+      return (
+        declaration?.name === "cwd" &&
+        nodeApi(declaration.location) === "process"
+      );
+    });
+    const calleeExpressions = new Map(
+      calls.flatMap((call, i) =>
+        call.kind === "CallExpression" &&
+        call.expression &&
+        !(
+          declarations[i]?.name === "cwd" &&
+          nodeApi(declarations[i]?.location) === "process"
+        )
+          ? [
+              [
+                call.expression.handleId,
+                { call, callee: call.expression },
+              ] as const,
+            ]
+          : [],
+      ),
+    );
+    if (cwdValues.length > 0 && calleeExpressions.size > 0) {
+      const indirect = await ctx.valuePropagation({
+        from: cwdValues.map(({ ref }) => ref),
+        to: [...calleeExpressions.values()].map(({ callee }) => callee),
+        lookupFiles: files,
+      });
+      const reported = new Set<string>();
+      for (const flow of indirect.results) {
+        const hit = calleeExpressions.get(flow.to.handleId);
+        if (flow.status !== "proved" || !hit || reported.has(flow.to.handleId))
+          continue;
+        reported.add(flow.to.handleId);
+        ctx.report({
+          at: hit.call.location,
+          message:
+            "Receive the working directory explicitly instead of calling process.cwd().",
+          basis: [flow],
+        });
+      }
+    }
+
     for (const [index, call] of calls.entries()) {
       const declaration = declarations[index];
       if (
