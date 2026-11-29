@@ -2,6 +2,7 @@
   "globalDependencies": [
     "oxfmt.config.ts",
     "oxlint.config.ts",
+    "verule.config.ts",
     "packages/tooling-config/oxfmt.config.ts",
     "packages/tooling-config/oxlint.config.ts"
   ],
@@ -44,6 +45,11 @@
       "tags": ["quality:light"]
     },
     "//#test": {
+      "outputs": [],
+      "tags": ["quality:light"]
+    },
+    "//#verule": {
+      "inputs": ["$TURBO_DEFAULT$", "packages/**"],
       "outputs": [],
       "tags": ["quality:light"]
     },

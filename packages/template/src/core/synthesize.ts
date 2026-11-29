@@ -10,7 +10,6 @@ import {
   collectManifestCatalogUsage,
   collectManifestDependencyNames,
   formatJson,
-  hasManifestDevScript,
   isBinaryContent,
   isRecord,
   readManifestJson,
@@ -35,6 +34,10 @@ function compareStrings(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+function isTopLevelTypeScriptConfig(relativePath: string): boolean {
+  return !relativePath.includes("/") && relativePath.endsWith(".config.ts");
+}
+
 function extractOverrideLeadingPackage(overrideKey: string): string {
   const firstSegment = overrideKey.split(">", 1)[0]?.trim() ?? "";
   if (firstSegment.startsWith("@")) {
@@ -43,25 +46,6 @@ function extractOverrideLeadingPackage(overrideKey: string): string {
   }
   const versionSep = firstSegment.indexOf("@");
   return versionSep === -1 ? firstSegment : firstSegment.slice(0, versionSep);
-}
-
-function matchesExclusionPattern(
-  pattern: string,
-  selectedPackages: ReadonlySet<string>,
-): boolean {
-  if (!pattern.includes("*")) {
-    return selectedPackages.has(pattern);
-  }
-  const regex = new RegExp(
-    `^${pattern.replace(/[.+?^${}()|[\]\\]/gu, "\\$&").replaceAll("*", ".*")}$`,
-    "u",
-  );
-  for (const pkg of selectedPackages) {
-    if (regex.test(pkg)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 function formatTopLevelSpacedYaml(
@@ -209,13 +193,15 @@ function buildRootPackageManifestObject(options: {
  * repository's root `turbo.json`:
  * - strips subpackage `extends`, `tags`, and empty-tag bridge tasks (e.g. `build`)
  * - prefixes task names and intra-package `dependsOn` entries with `//#`
+ * - expands root `^build` dependencies into eligible workspace build tasks
  * - restores public gate entry roles (`quality:entry` / `work:repair`)
  * - constructs `globalDependencies` dynamically from root configs and singleton config files
  * - sets generic monorepo `boundaries.tags` and conditional `//#dev` / `//#publication:*` tasks
  */
 function rootifyWorkspaceTurboConfig(options: {
   readonly rawRefTurboJson: string;
-  readonly singletonConfigPaths: readonly string[];
+  readonly globalDependencyPaths: readonly string[];
+  readonly upstreamBuildTasks: readonly string[];
   readonly hasDevScript: boolean;
   readonly hasPublishable: boolean;
 }): string {
@@ -238,7 +224,10 @@ function rootifyWorkspaceTurboConfig(options: {
     const rootTaskName = `//#${taskName}`;
     const taskConfig: Record<string, unknown> = { ...rawTask };
     if (Array.isArray(rawTask.dependsOn)) {
-      taskConfig.dependsOn = rawTask.dependsOn.map((dep: unknown) => {
+      taskConfig.dependsOn = rawTask.dependsOn.flatMap((dep: unknown) => {
+        if (dep === "^build") {
+          return options.upstreamBuildTasks;
+        }
         if (typeof dep !== "string") {
           return dep;
         }
@@ -293,10 +282,8 @@ function rootifyWorkspaceTurboConfig(options: {
   }
 
   rootConfigObj.globalDependencies = [
-    "oxfmt.config.ts",
-    "oxlint.config.ts",
-    ...options.singletonConfigPaths,
-  ];
+    ...new Set(options.globalDependencyPaths),
+  ].toSorted(compareStrings);
   rootConfigObj.tasks = rootTasks;
   rootConfigObj.boundaries = {
     tags: {
@@ -366,10 +353,6 @@ function synthesizePnpmWorkspaceYaml(options: {
     }
   }
 
-  const prunedExclusions = workspacePolicy.minimumReleaseAgeExclude.filter(
-    (item) => matchesExclusionPattern(item, selectedPackages),
-  );
-
   const allowBuilds: Record<string, boolean> = {
     ...workspacePolicy.allowBuilds,
   };
@@ -398,8 +381,8 @@ function synthesizePnpmWorkspaceYaml(options: {
     ...(Object.keys(prunedOverrides).length > 0
       ? { overrides: prunedOverrides }
       : {}),
-    ...(prunedExclusions.length > 0
-      ? { minimumReleaseAgeExclude: prunedExclusions }
+    ...(workspacePolicy.minimumReleaseAgeExclude.length > 0
+      ? { minimumReleaseAgeExclude: workspacePolicy.minimumReleaseAgeExclude }
       : {}),
     packages: [...collections].toSorted(),
     ...(Object.keys(prunedCatalog).length > 0
@@ -525,6 +508,20 @@ function collectInstanceFiles(
   return localFiles;
 }
 
+function hasRegularBuildRole(turbo: PackageContribution | undefined): boolean {
+  if (turbo === undefined) {
+    return true;
+  }
+  const config: unknown = JSON.parse(decoder.decode(turbo.content));
+  const build =
+    isRecord(config) && isRecord(config.tasks) ? config.tasks.build : undefined;
+  const tags: unknown = isRecord(build) ? build.tags : undefined;
+  return (
+    !Array.isArray(tags) ||
+    (!tags.includes("work:on-demand") && !tags.includes("quality:heavy"))
+  );
+}
+
 function synthesizeWorkspaceRoot(options: {
   readonly blueprint: ProjectBlueprint;
   readonly workspaceRoot: WorkspaceRoot;
@@ -532,6 +529,8 @@ function synthesizeWorkspaceRoot(options: {
   readonly workspacePolicy: WorkspacePolicy;
   readonly hasDevScript: boolean;
   readonly hasPublishable: boolean;
+  readonly singletonConfigPaths: readonly string[];
+  readonly upstreamBuildTasks: readonly string[];
   readonly defaultCatalogDeps: Set<string>;
   readonly namedCatalogDeps: Map<string, Set<string>>;
   readonly entriesByPath: Map<string, ProjectProjectionEntry>;
@@ -709,21 +708,15 @@ function synthesizeWorkspaceRoot(options: {
   commitRootText("package.json", `${JSON.stringify(rootManifest, null, 2)}\n`);
 
   // 4. Deterministically rootify checked workspace-root/turbo.json in a single pass.
-  const singletonConfigPaths: string[] = [];
-  for (const instance of blueprint.instances) {
-    if (!instance.singleton) {
-      continue;
-    }
-    for (const configFile of ["oxfmt.config.ts", "oxlint.config.ts"] as const) {
-      const candidate = `${instance.path}/${configFile}`;
-      if (entriesByPath.has(candidate)) {
-        singletonConfigPaths.push(candidate);
-      }
-    }
-  }
   const rootTurboJson = rootifyWorkspaceTurboConfig({
     rawRefTurboJson: source.readPackageText(rootSourceDir, "turbo.json"),
-    singletonConfigPaths,
+    globalDependencyPaths: [
+      ...scannedRootFiles
+        .map((file) => file.relativePath)
+        .filter(isTopLevelTypeScriptConfig),
+      ...options.singletonConfigPaths,
+    ],
+    upstreamBuildTasks: options.upstreamBuildTasks,
     hasDevScript: options.hasDevScript,
     hasPublishable: options.hasPublishable,
   });
@@ -924,6 +917,8 @@ export function buildProjectProjection(
   let hasDevScript = false;
   const defaultCatalogDeps = new Set<string>();
   const namedCatalogDeps = new Map<string, Set<string>>();
+  const singletonConfigPaths: string[] = [];
+  const upstreamBuildTasks: string[] = [];
 
   // 1. Collect, rewrite, and validate all homogeneous PackageInstances.
   for (const instance of blueprint.instances) {
@@ -934,17 +929,27 @@ export function buildProjectProjection(
             scope: blueprint.scope,
             repositoryName: blueprint.repositoryName,
             instance,
+            instances: blueprint.instances,
           })
         : baseFiles;
 
     const finalManifestEntry = finalFiles.get("package.json");
     if (finalManifestEntry !== undefined) {
       const finalManifestRaw = decoder.decode(finalManifestEntry.content);
-      if (hasManifestDevScript(finalManifestRaw)) {
+      const manifest = JSON.parse(finalManifestRaw) as Record<string, unknown>;
+      const scripts = isRecord(manifest.scripts) ? manifest.scripts : {};
+      if (typeof scripts.dev === "string" && scripts.dev.length > 0) {
         hasDevScript = true;
       }
+      if (
+        typeof scripts.build === "string" &&
+        scripts.build.length > 0 &&
+        hasRegularBuildRole(finalFiles.get("turbo.json"))
+      ) {
+        upstreamBuildTasks.push(`${instance.packageName}#build`);
+      }
       collectManifestCatalogUsage(
-        JSON.parse(finalManifestRaw) as Record<string, unknown>,
+        manifest,
         defaultCatalogDeps,
         namedCatalogDeps,
       );
@@ -969,6 +974,9 @@ export function buildProjectProjection(
         ]);
       }
       commitInstanceContribution(instance, contribution);
+      if (instance.singleton && isTopLevelTypeScriptConfig(key)) {
+        singletonConfigPaths.push(`${instance.path}/${key}`);
+      }
     }
   }
 
@@ -983,6 +991,8 @@ export function buildProjectProjection(
     defaultCatalogDeps,
     namedCatalogDeps,
     entriesByPath,
+    singletonConfigPaths,
+    upstreamBuildTasks: upstreamBuildTasks.toSorted(compareStrings),
   });
 
   const sortedEntries = [...entriesByPath.values()].toSorted((a, b) =>

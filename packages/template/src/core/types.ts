@@ -35,6 +35,8 @@ export type PackageTransformContext = {
   readonly scope: string;
   readonly repositoryName: string;
   readonly instance: PackageInstance;
+  /** All package instances planned for this workspace, including the current instance. */
+  readonly instances: readonly PackageInstance[];
 };
 
 /**

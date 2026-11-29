@@ -19,11 +19,14 @@ minimumReleaseAgeStrict: true
 
 minimumReleaseAgeExclude:
   - "@boringparts/*"
+  - tssae
+  - "@tssae/*"
 
 packages:
   - packages/*
 
 catalog:
+  "@boringparts/verule": 0.2.1
   "@changesets/cli": 3.0.3
   "@types/node": ^26.0.0
   oxfmt: ^0.79.0

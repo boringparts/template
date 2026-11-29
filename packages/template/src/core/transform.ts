@@ -187,17 +187,6 @@ export function collectManifestCatalogUsage(
   }
 }
 
-/** Returns whether a serialized `package.json` declares a non-empty `scripts.dev` entry. */
-export function hasManifestDevScript(rawJson: string): boolean {
-  const manifest = JSON.parse(rawJson) as unknown;
-  return (
-    isRecord(manifest) &&
-    isRecord(manifest.scripts) &&
-    typeof manifest.scripts.dev === "string" &&
-    manifest.scripts.dev.length > 0
-  );
-}
-
 /**
  * Rewrites a subpackage `package.json`:
  * - assigns the instantiated package name

@@ -88,7 +88,7 @@ function createBaseWorkspaceAssets(
       "check:heavy": { tags: ["quality:conditional"] },
       "check:full": { tags: ["quality:conditional"] },
       fix: { tags: ["work:repair"] },
-      lint: { dependsOn: ["^lint"], tags: ["quality:light"] },
+      lint: { dependsOn: ["^lint", "^build"], tags: ["quality:light"] },
       test: { dependsOn: ["build"], tags: ["quality:heavy"] },
     },
   });
@@ -110,18 +110,38 @@ function createBaseWorkspaceAssets(
     "RUN echo install-gh\n",
   );
 
+  writeFileSync(
+    path.join(rootDir, "analysis.config.ts"),
+    "export default {};\n",
+  );
+  writeFileSync(
+    path.join(rootDir, "resources", "asset.config.ts"),
+    "export default {};\n",
+  );
   const toolingDir = path.join(hostDir, "templates", "tooling");
   mkdirSync(toolingDir, { recursive: true });
   writeJson(path.join(toolingDir, "package.json"), {
     name: "custom-tooling-pkg",
     private: true,
+    ...(options.useCatalogVersions
+      ? { devDependencies: { "unused-dep": "catalog:" } }
+      : {}),
     exports: { "./base.json": "./base.json" },
+    scripts: { build: "node build.ts" },
+  });
+  writeJson(path.join(toolingDir, "turbo.json"), {
+    tasks: { build: { tags: ["work:preparation"] } },
   });
   writeJson(path.join(toolingDir, "base.json"), {
     compilerOptions: { strict: true },
   });
   writeFileSync(
-    path.join(toolingDir, "oxlint.config.ts"),
+    path.join(toolingDir, "analysis.config.ts"),
+    "export default {};\n",
+  );
+
+  writeFileSync(
+    path.join(toolingDir, "optional.config.ts"),
     "export default {};\n",
   );
 
@@ -129,6 +149,10 @@ function createBaseWorkspaceAssets(
     sourceDir: "templates/root",
     resources: [
       { sourcePath: "resources/gitignore", targetPath: ".gitignore" },
+      {
+        sourcePath: "resources/asset.config.ts",
+        targetPath: "asset.config.ts",
+      },
     ],
     publicationResources: [
       { sourcePath: "resources/gitignore", targetPath: ".changeset/README.md" },
@@ -165,6 +189,27 @@ function createBaseWorkspaceAssets(
         sourceDir: "templates/tooling",
         role: "shared-library",
         publishable: false,
+        transformFiles(files, { instances }) {
+          if (
+            !instances.some(
+              (instance) => instance.referencePackage.role === "native-package",
+            )
+          ) {
+            return files;
+          }
+          const next = new Map(files);
+          next.delete("optional.config.ts");
+          const entry = files.get("package.json")!;
+          const manifest = JSON.parse(
+            new TextDecoder().decode(entry.content),
+          ) as Record<string, unknown>;
+          delete manifest.devDependencies;
+          next.set("package.json", {
+            ...entry,
+            content: new TextEncoder().encode(JSON.stringify(manifest)),
+          });
+          return next;
+        },
       },
     },
   ];
@@ -192,6 +237,9 @@ void describe("Synthetic consumer matrix", () => {
         },
         dependencies: { yaml: "^2.9.0" },
         devDependencies: { "custom-tooling-pkg": "workspace:*" },
+      });
+      writeJson(path.join(libDir, "turbo.json"), {
+        tasks: { build: { tags: ["quality:heavy"] } },
       });
       writeFileSync(
         path.join(libDir, "src", "index.ts"),
@@ -360,7 +408,11 @@ void describe("Synthetic consumer matrix", () => {
       mkdirSync(path.join(libDir, "src"), { recursive: true });
       writeJson(path.join(libDir, "package.json"), {
         name: "acme-lib-ref",
+        scripts: { build: "node build.ts" },
         exports: { ".": "./src/index.ts" },
+      });
+      writeJson(path.join(libDir, "turbo.json"), {
+        tasks: { build: { tags: ["quality:heavy"] } },
       });
       writeFileSync(
         path.join(libDir, "src", "index.ts"),
@@ -371,6 +423,10 @@ void describe("Synthetic consumer matrix", () => {
       mkdirSync(path.join(nativeDir, "resources"), { recursive: true });
       writeJson(path.join(nativeDir, "package.json"), {
         name: "acme-native-ref",
+        scripts: { build: "cargo build" },
+      });
+      writeJson(path.join(nativeDir, "turbo.json"), {
+        tasks: { build: { tags: ["work:on-demand"] } },
       });
       writeFileSync(path.join(nativeDir, "config.txt"), "name=app\n");
       writeFileSync(
@@ -532,6 +588,11 @@ void describe("Synthetic consumer matrix", () => {
       });
       const paths = projection.entries.map((e) => e.path);
 
+      assert.equal(
+        paths.includes("packages/tooling/optional.config.ts"),
+        false,
+      );
+
       // Dirty files excluded
       assert.equal(paths.includes("packages/myctl/dist/stale.js"), false);
       assert.equal(paths.includes("packages/myctl/temp.dirty"), false);
@@ -570,24 +631,33 @@ void describe("Synthetic consumer matrix", () => {
         ),
       ) as {
         readonly globalDependencies: readonly string[];
-        readonly tasks: Record<string, { readonly tags?: readonly string[] }>;
+        readonly tasks: Record<
+          string,
+          {
+            readonly tags?: readonly string[];
+            readonly dependsOn?: readonly string[];
+          }
+        >;
         readonly boundaries: { readonly tags: Record<string, unknown> };
       };
       assert.deepStrictEqual(rootTurbo.globalDependencies, [
-        "oxfmt.config.ts",
-        "oxlint.config.ts",
-        "packages/tooling/oxlint.config.ts",
+        "analysis.config.ts",
+        "packages/tooling/analysis.config.ts",
       ]);
       assert.deepStrictEqual(rootTurbo.tasks["//#check"]?.tags, [
         "quality:entry",
       ]);
       assert.equal(Object.hasOwn(rootTurbo.tasks, "//#build"), false);
+      assert.deepStrictEqual(rootTurbo.tasks["//#lint"]?.dependsOn, [
+        "^lint",
+        "@my-app/tooling#build",
+      ]);
       assert.deepStrictEqual(
         Object.keys(rootTurbo.boundaries.tags).toSorted(),
         ["app", "library", "native"],
       );
 
-      // Pruned pnpm-workspace.yaml excludes unused-dep, unused-named, host-exempt, @unused/*, and separates top-level keys with blank lines
+      // Prune unused catalog entries while preserving the installation security baseline.
       const rawGeneratedWorkspace = new TextDecoder().decode(
         projection.entries.find((e) => e.path === "pnpm-workspace.yaml")!
           .content,
@@ -618,7 +688,9 @@ void describe("Synthetic consumer matrix", () => {
       });
       assert.deepStrictEqual(generatedWorkspace.minimumReleaseAgeExclude, [
         "@types/*",
+        "@unused/*",
         "yaml",
+        "host-exempt",
       ]);
 
       // Materialize and verify executable bit + transformed native file + devcontainer layers

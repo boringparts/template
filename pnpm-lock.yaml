@@ -173,6 +173,9 @@ settings:
 
 catalogs:
   default:
+    '@boringparts/verule':
+      specifier: 0.2.1
+      version: 0.2.1
     '@changesets/cli':
       specifier: 3.0.3
       version: 3.0.3
@@ -209,6 +212,9 @@ importers:
       '@boringparts/tooling-config':
         specifier: workspace:./packages/tooling-config
         version: link:packages/tooling-config
+      '@boringparts/verule':
+        specifier: 'catalog:'
+        version: 0.2.1
       '@changesets/cli':
         specifier: 'catalog:'
         version: 3.0.3
@@ -264,6 +270,9 @@ importers:
 
   packages/tooling-config:
     devDependencies:
+      '@boringparts/verule':
+        specifier: 'catalog:'
+        version: 0.2.1
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
@@ -281,6 +290,15 @@ importers:
         version: typescript@7.0.2
 
 packages:
+
+  '@boringparts/cli-contract@0.7.0':
+    resolution: {integrity: sha512-ZOvdqHGKY0DHIigEOhqswWxma+Fz7fowsIg4ci4mF1Ier6NmWbVpGDATtPfPbMs75wQukejml/zCCX2ujxhFRg==}
+    engines: {node: '>=24.0.0'}
+
+  '@boringparts/verule@0.2.1':
+    resolution: {integrity: sha512-cmBHDmTBOdJpTZDncods0VOzW+3Imf80YQQ8iYsO9WJ1JTN8Exh8lWtKev1vb6ZdSJ/jz8yK9pTcmSOyPsvt+g==}
+    engines: {node: '>=24.0.0'}
+    hasBin: true
 
   '@changesets/apply-release-plan@8.1.1':
     resolution: {integrity: sha512-nk2Hbq3M9NeHMdaIRBDvawKrQJzXB9sGyBUE5yWnIKtvdcNCPj75zBekJYr0gTT2ecJH3eFeTrc8eisPImcv0Q==}
@@ -610,6 +628,9 @@ packages:
   '@pnpm/deps.graph-sequencer@1100.0.1':
     resolution: {integrity: sha512-pOr5+q1fLYKwFN3LAJuGZEnfXDcQ73zqgDHMtGy+K+uIoUqyY+6MeDCWFwfu+4EFuq76I5EPFofoNAI+Bmmq4A==}
     engines: {node: '>=22.13'}
+
+  '@standard-schema/spec@1.1.0':
+    resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
   '@tsrs/darwin-arm64@7.1.0-beta.tsrs4':
     resolution: {integrity: sha512-Be1McQGyHipWIjnkvytZmh7Wi4YVATvTfiEuPX34kfk+W7QCtTdUUHnuLZ7bzwy8LgL9VDCmyvQtWiF3MENxBQ==}
@@ -1168,6 +1189,10 @@ packages:
     engines: {node: '>=16.20.0'}
     hasBin: true
 
+  tssae@0.2.1:
+    resolution: {integrity: sha512-+bfq4V0iS5FXB1RIl0ckL//S8bX+2zx/tFVGkJiMBCX5UqSBBskO6EvdTeK0cSpYSCklfb5Nfxy3Lh0mJdHPUg==}
+    engines: {node: '>=24.0.0'}
+
   turbo@2.11.13:
     resolution: {integrity: sha512-2EZ8StW6tqaj71HGF60oUOmJrPQHidmZ5dcwv2VORofya9JthVrfZhxbzRMx/QxjPwYi754i2h5RFsZSDzpnaQ==}
     hasBin: true
@@ -1188,7 +1213,20 @@ packages:
     engines: {node: '>= 14.6'}
     hasBin: true
 
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+
 snapshots:
+
+  '@boringparts/cli-contract@0.7.0':
+    dependencies:
+      '@standard-schema/spec': 1.1.0
+
+  '@boringparts/verule@0.2.1':
+    dependencies:
+      '@boringparts/cli-contract': 0.7.0
+      tssae: 0.2.1
+      zod: 4.6.7
 
   '@changesets/apply-release-plan@8.1.1':
     dependencies:
@@ -1438,6 +1476,8 @@ snapshots:
 
   '@pnpm/deps.graph-sequencer@1100.0.1': {}
 
+  '@standard-schema/spec@1.1.0': {}
+
   '@tsrs/darwin-arm64@7.1.0-beta.tsrs4':
     optional: true
 
@@ -1659,6 +1699,8 @@ snapshots:
       '@tsrs/win32-arm64': 7.1.0-beta.tsrs4
       '@tsrs/win32-x64': 7.1.0-beta.tsrs4
 
+  tssae@0.2.1: {}
+
   turbo@2.11.13:
     optionalDependencies:
       '@turbo/darwin-64': 2.11.13
@@ -1696,3 +1738,5 @@ snapshots:
   undici-types@8.9.0: {}
 
   yaml@2.9.1: {}
+
+  zod@4.6.7: {}
