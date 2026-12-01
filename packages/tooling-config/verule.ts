@@ -1,6 +1,7 @@
 import { defineConfig } from "@boringparts/verule";
 
-import { noHostInference } from "./rules/no-host-inference.ts";
+import { noImplicitHostPaths } from "./rules/no-implicit-host-paths.ts";
+import { noProcessEnv } from "./rules/no-process-env.ts";
 import { sourcesToCoreLayering } from "./rules/sources-to-core-layering.ts";
 
 export default defineConfig({
@@ -9,5 +10,5 @@ export default defineConfig({
     "packages/template/tsconfig.json",
     "packages/tooling-config/tsconfig.json",
   ],
-  rules: [noHostInference, sourcesToCoreLayering],
+  rules: [noImplicitHostPaths, noProcessEnv, sourcesToCoreLayering],
 });
