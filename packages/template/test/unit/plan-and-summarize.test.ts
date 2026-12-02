@@ -32,7 +32,7 @@ function createSyntheticWorkspace(baseDir: string): {
     scripts: { check: "node scripts/check.ts" },
     devDependencies: { turbo: "^2.11.13" },
     devEngines: { runtime: { name: "node", version: "24.0.0" } },
-    packageManager: "pnpm@12.21.0",
+    packageManager: "pnpm@12.25.1",
   });
   writeJson(path.join(baseDir, "root", "turbo.json"), {
     tasks: { lint: { tags: ["quality:light"] } },
