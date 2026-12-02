@@ -77,7 +77,7 @@ function createBaseWorkspaceAssets(
     devEngines: {
       runtime: { name: "node", version: "24.0.0", onFail: "download" },
     },
-    packageManager: "pnpm@12.21.0",
+    packageManager: "pnpm@12.25.1",
   });
   writeJson(path.join(rootDir, "turbo.json"), {
     extends: ["//"],

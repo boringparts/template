@@ -203,7 +203,7 @@ writeFileSync(path.join(rootTpl, "package.json"), JSON.stringify({
   scripts: { lint: "oxlint ." },
   devDependencies: { turbo: "^2.11.13" },
   devEngines: { runtime: { name: "node", version: "24.0.0" } },
-  packageManager: "pnpm@12.21.0",
+  packageManager: "pnpm@12.25.1",
 }));
 writeFileSync(path.join(rootTpl, "turbo.json"), JSON.stringify({
   tasks: { lint: { tags: ["quality:light"] } },
