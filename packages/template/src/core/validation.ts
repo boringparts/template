@@ -303,6 +303,16 @@ function deduplicateIssues(
   return unique;
 }
 
+function collectAncestorPaths(relativePath: string): string[] {
+  const ancestors: string[] = [];
+  let slashIndex = relativePath.indexOf("/");
+  while (slashIndex !== -1) {
+    ancestors.push(relativePath.slice(0, slashIndex));
+    slashIndex = relativePath.indexOf("/", slashIndex + 1);
+  }
+  return ancestors;
+}
+
 function validateDeclaredResources(options: {
   readonly ownerLabel: string;
   readonly resources: readonly ResourceFileMapping[];
@@ -310,6 +320,15 @@ function validateDeclaredResources(options: {
   readonly forbiddenSubpackagePaths?: readonly string[];
   readonly issues: InvalidRequestIssue[];
 }): void {
+  const seenAncestorDirs = new Map<string, string>();
+  for (const existing of options.seenTargets) {
+    for (const ancestor of collectAncestorPaths(existing)) {
+      if (!seenAncestorDirs.has(ancestor)) {
+        seenAncestorDirs.set(ancestor, existing);
+      }
+    }
+  }
+
   for (const resource of options.resources) {
     const normalizedSource = normalizeRelativePackagePath(resource.sourcePath);
     if (normalizedSource === undefined) {
@@ -332,7 +351,28 @@ function validateDeclaredResources(options: {
         message: `${options.ownerLabel} declares duplicate resource target path "${normalizedTarget}".`,
       });
     } else {
+      const ancestors = collectAncestorPaths(normalizedTarget);
+      for (const ancestor of ancestors) {
+        if (options.seenTargets.has(ancestor)) {
+          options.issues.push({
+            code: "DIRECTORY_OWNERSHIP_VIOLATION",
+            message: `${options.ownerLabel} resource target path "${ancestor}" conflicts with descendant path "${normalizedTarget}".`,
+          });
+        }
+      }
+      const existingDescendant = seenAncestorDirs.get(normalizedTarget);
+      if (existingDescendant !== undefined) {
+        options.issues.push({
+          code: "DIRECTORY_OWNERSHIP_VIOLATION",
+          message: `${options.ownerLabel} resource target path "${normalizedTarget}" conflicts with descendant path "${existingDescendant}".`,
+        });
+      }
       options.seenTargets.add(normalizedTarget);
+      for (const ancestor of ancestors) {
+        if (!seenAncestorDirs.has(ancestor)) {
+          seenAncestorDirs.set(ancestor, normalizedTarget);
+        }
+      }
     }
     for (const subPath of options.forbiddenSubpackagePaths ?? []) {
       if (
@@ -342,6 +382,11 @@ function validateDeclaredResources(options: {
         options.issues.push({
           code: "DIRECTORY_OWNERSHIP_VIOLATION",
           message: `Workspace root resource "${normalizedTarget}" intrudes into subpackage "${subPath}".`,
+        });
+      } else if (subPath.startsWith(`${normalizedTarget}/`)) {
+        options.issues.push({
+          code: "DIRECTORY_OWNERSHIP_VIOLATION",
+          message: `Workspace root resource "${normalizedTarget}" conflicts with subpackage directory "${subPath}".`,
         });
       }
     }
