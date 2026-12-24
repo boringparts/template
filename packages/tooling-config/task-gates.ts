@@ -60,6 +60,11 @@ const publicGateNames = new Set<TaskGate>([
   "fix",
 ]);
 
+const requiredVerificationRoles = new Set<ScriptRole>([
+  "quality:light",
+  "quality:heavy",
+]);
+
 const defaultEntryCommand = "node --conditions=source scripts/task-gates.ts";
 const maxTurboOutputBytes = 16 * 1024 * 1024;
 
@@ -186,8 +191,8 @@ function protectedVerificationTask(task: TurboTask): boolean {
     task.name.startsWith("test:") ||
     task.name === "lint" ||
     task.name === "typecheck" ||
-    task.name === "verule" ||
-    task.name === "format:check"
+    task.name === "format:check" ||
+    task.name === "boundaries"
   );
 }
 
@@ -229,9 +234,13 @@ function assignRole(
     );
     return undefined;
   }
-  if (protectedVerificationTask(task) && !scriptRole.startsWith("quality:")) {
+  if (
+    !isPublicGate &&
+    protectedVerificationTask(task) &&
+    !requiredVerificationRoles.has(scriptRole)
+  ) {
     diagnostics.push(
-      `${task.fullName} is a reserved verification task and cannot be assigned non-verification role ${scriptRole}`,
+      `${task.fullName} is a required verification task and must declare quality:light or quality:heavy, got ${scriptRole}`,
     );
     return undefined;
   }

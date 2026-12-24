@@ -8,7 +8,6 @@
     "./node.json": "./node.json",
     "./oxfmt": "./oxfmt.config.ts",
     "./oxlint": "./oxlint.config.ts",
-    "./verule": "./verule.ts",
     "./task-gates": "./task-gates.ts",
     "./package.json": "./package.json"
   },
@@ -20,7 +19,6 @@
     "typecheck": "tsc -p tsconfig.json --noEmit --pretty false"
   },
   "devDependencies": {
-    "@boringparts/verule": "catalog:",
     "@types/node": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",

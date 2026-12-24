@@ -19,6 +19,7 @@ import {
 } from "./transform.ts";
 import {
   ProjectValidationError,
+  type InvalidRequestIssue,
   type PackageContribution,
   type PackageInstance,
   type ProjectBlueprint,
@@ -570,6 +571,14 @@ function synthesizeWorkspaceRoot(options: {
           },
         ]);
       }
+      if (subPath.startsWith(`${normalized}/`)) {
+        throw new ProjectValidationError([
+          {
+            code: "DIRECTORY_OWNERSHIP_VIOLATION",
+            message: `Workspace root attempted to emit "${normalized}", which conflicts with subpackage directory "${subPath}".`,
+          },
+        ]);
+      }
     }
     if (entriesByPath.has(normalized)) {
       throw new ProjectValidationError([
@@ -855,6 +864,29 @@ function synthesizeWorkspaceRoot(options: {
   return { nodeVersion, packageManagerPin };
 }
 
+function assertNoAncestorPathConflicts(
+  entries: readonly ProjectProjectionEntry[],
+): void {
+  const filePaths = new Set(entries.map((entry) => entry.path));
+  const issues: InvalidRequestIssue[] = [];
+  for (const entry of entries) {
+    let slashIndex = entry.path.indexOf("/");
+    while (slashIndex !== -1) {
+      const ancestor = entry.path.slice(0, slashIndex);
+      if (filePaths.has(ancestor)) {
+        issues.push({
+          code: "DIRECTORY_OWNERSHIP_VIOLATION",
+          message: `Conflicting file and directory paths "${ancestor}" and "${entry.path}" in ProjectProjection.`,
+        });
+      }
+      slashIndex = entry.path.indexOf("/", slashIndex + 1);
+    }
+  }
+  if (issues.length > 0) {
+    throw new ProjectValidationError(issues);
+  }
+}
+
 /**
  * Synthesizes the complete in-memory `ProjectProjection` from a validated `ProjectBlueprint`,
  * an explicit `SourceContext`, and a `WorkspacePolicy`. Performs zero disk writes and enforces strict directory ownership.
@@ -998,6 +1030,7 @@ export function buildProjectProjection(
   const sortedEntries = [...entriesByPath.values()].toSorted((a, b) =>
     compareStrings(a.path, b.path),
   );
+  assertNoAncestorPathConflicts(sortedEntries);
 
   return {
     blueprint,

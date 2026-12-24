@@ -72,12 +72,12 @@ function createBaseWorkspaceAssets(
     },
     devDependencies: {
       "custom-tooling-pkg": "workspace:*",
-      turbo: options.useCatalogVersions ? "catalog:" : "^2.11.13",
+      turbo: options.useCatalogVersions ? "catalog:" : "^2.11.17",
     },
     devEngines: {
       runtime: { name: "node", version: "24.0.0", onFail: "download" },
     },
-    packageManager: "pnpm@12.25.1",
+    packageManager: "pnpm@12.30.1",
   });
   writeJson(path.join(rootDir, "turbo.json"), {
     extends: ["//"],
@@ -362,7 +362,7 @@ void describe("Synthetic consumer matrix", () => {
           "packages:",
           "  - packages/*",
           "catalog:",
-          "  turbo: ^2.11.13",
+          "  turbo: ^2.11.17",
           "  yaml: ^2.9.0",
           "  unused-dep: ^9.9.9",
           "  host-exempt: ^0.1.0",
@@ -674,10 +674,11 @@ void describe("Synthetic consumer matrix", () => {
         readonly catalog: Record<string, string>;
         readonly catalogs: Record<string, Record<string, string>>;
         readonly overrides: Record<string, string>;
+        readonly allowBuilds: Record<string, boolean>;
         readonly minimumReleaseAgeExclude: readonly string[];
       };
       assert.deepStrictEqual(generatedWorkspace.catalog, {
-        turbo: "^2.11.13",
+        turbo: "^2.11.17",
         yaml: "^2.9.0",
       });
       assert.deepStrictEqual(generatedWorkspace.catalogs, {
@@ -686,6 +687,7 @@ void describe("Synthetic consumer matrix", () => {
       assert.deepStrictEqual(generatedWorkspace.overrides, {
         "yaml>sub": "^1.2.3",
       });
+      assert.deepStrictEqual(generatedWorkspace.allowBuilds, { esbuild: true });
       assert.deepStrictEqual(generatedWorkspace.minimumReleaseAgeExclude, [
         "@types/*",
         "@unused/*",
@@ -771,6 +773,569 @@ void describe("Synthetic consumer matrix", () => {
       rmSync(hostDir, { recursive: true, force: true });
       rmSync(snapshotDir, { recursive: true, force: true });
       rmSync(outDir, { recursive: true, force: true });
+    }
+  });
+
+  void it("binds multi-singleton internal dependencies, task references, and text specifiers independently of declaration order and scope", () => {
+    const hostDir = mkdtempSync(path.join(tmpdir(), "template-multi-sing-"));
+    try {
+      const rootDir = path.join(hostDir, "templates", "root");
+      mkdirSync(path.join(rootDir, "resources", "devcontainer"), {
+        recursive: true,
+      });
+      writeJson(path.join(rootDir, "package.json"), {
+        name: "@vendor/root",
+        private: true,
+        scripts: { check: "node scripts/check.ts" },
+        devDependencies: {
+          "@vendor/core": "workspace:*",
+          turbo: "^2.11.17",
+        },
+        devEngines: { runtime: { name: "node", version: "24.0.0" } },
+        packageManager: "pnpm@12.30.1",
+      });
+      writeJson(path.join(rootDir, "turbo.json"), {
+        tasks: {
+          build: { dependsOn: ["^build"], tags: [] },
+          check: { tags: ["quality:light"] },
+        },
+      });
+      writeFileSync(
+        path.join(rootDir, "resources", "gitignore"),
+        "node_modules/\ndist/\n",
+      );
+      writeFileSync(
+        path.join(rootDir, "resources", "devcontainer", "base.Dockerfile"),
+        "FROM node:24.0.0-bookworm-slim\n",
+      );
+      writeJson(
+        path.join(rootDir, "resources", "devcontainer", "template.json"),
+        {
+          name: "placeholder",
+          build: { dockerfile: "Dockerfile" },
+          mounts: [],
+        },
+      );
+
+      // Singleton A depends on B and Core, keeps external dep yaml, and mentions undeclared Unused.
+      const singADir = path.join(hostDir, "templates", "sing-a");
+      mkdirSync(path.join(singADir, "src"), { recursive: true });
+      writeJson(path.join(singADir, "package.json"), {
+        name: "@vendor/a",
+        private: true,
+        scripts: {
+          build: "node build.ts",
+          verify: "node -e \"console.log('@vendor/b', '@vendor/unused')\"",
+        },
+        dependencies: {
+          "@vendor/b": "workspace:*",
+          yaml: "^2.9.0",
+        },
+        devDependencies: {
+          "@vendor/core": "workspace:*",
+        },
+      });
+      writeJson(path.join(singADir, "turbo.json"), {
+        tasks: {
+          build: {
+            dependsOn: ["@vendor/b#build", "@vendor/core#build"],
+            tags: ["work:preparation"],
+          },
+          lint: {
+            dependsOn: ["@vendor/unused#lint"],
+            tags: ["quality:light"],
+          },
+        },
+      });
+      writeFileSync(
+        path.join(singADir, "src", "index.ts"),
+        [
+          'import { b } from "@vendor/b";',
+          'import { core } from "@vendor/core";',
+          'import { parse } from "yaml";',
+          'export const ref = "@vendor/unused";',
+          "export const value = { b, core, parse };",
+          "",
+        ].join("\n"),
+      );
+
+      const singBDir = path.join(hostDir, "templates", "sing-b");
+      mkdirSync(path.join(singBDir, "src"), { recursive: true });
+      writeJson(path.join(singBDir, "package.json"), {
+        name: "@vendor/b",
+        private: true,
+        scripts: { build: "node build.ts" },
+        dependencies: { yaml: "^2.9.0" },
+      });
+      writeJson(path.join(singBDir, "turbo.json"), {
+        tasks: { build: { tags: ["work:preparation"] } },
+      });
+      writeFileSync(
+        path.join(singBDir, "src", "index.ts"),
+        'export const b = "b";\n',
+      );
+
+      const singCoreDir = path.join(hostDir, "templates", "sing-core");
+      mkdirSync(path.join(singCoreDir, "src"), { recursive: true });
+      writeJson(path.join(singCoreDir, "package.json"), {
+        name: "@vendor/core",
+        private: true,
+        scripts: { build: "node build.ts" },
+      });
+      writeJson(path.join(singCoreDir, "turbo.json"), {
+        tasks: { build: { tags: ["work:preparation"] } },
+      });
+      writeFileSync(
+        path.join(singCoreDir, "src", "index.ts"),
+        'export const core = "core";\n',
+      );
+
+      const singUnusedDir = path.join(hostDir, "templates", "sing-unused");
+      mkdirSync(path.join(singUnusedDir, "src"), { recursive: true });
+      writeJson(path.join(singUnusedDir, "package.json"), {
+        name: "@vendor/unused",
+        private: true,
+        scripts: { lint: "node lint.ts" },
+      });
+      writeJson(path.join(singUnusedDir, "turbo.json"), {
+        tasks: { lint: { tags: ["quality:light"] } },
+      });
+      writeFileSync(
+        path.join(singUnusedDir, "src", "index.ts"),
+        'export const unused = "unused";\n',
+      );
+
+      const appDir = path.join(hostDir, "templates", "app");
+      mkdirSync(path.join(appDir, "src"), { recursive: true });
+      writeJson(path.join(appDir, "package.json"), {
+        name: "@vendor/app",
+        private: true,
+        dependencies: {
+          "@vendor/a": "workspace:*",
+          yaml: "^2.9.0",
+        },
+      });
+      writeFileSync(
+        path.join(appDir, "src", "index.ts"),
+        'import { value } from "@vendor/a";\nexport { value };\n',
+      );
+
+      const workspaceRoot: WorkspaceRoot = {
+        sourceDir: "templates/root",
+        resources: [
+          { sourcePath: "resources/gitignore", targetPath: ".gitignore" },
+        ],
+        devcontainerBase: {
+          dockerfileSourcePath: "resources/devcontainer/base.Dockerfile",
+          templateSourcePath: "resources/devcontainer/template.json",
+        },
+      };
+
+      const singletonA: SingletonPackage = {
+        nodeId: "a",
+        defaultName: "a",
+        defaultPath: "packages/a",
+        singleton: true,
+        referencePackage: {
+          sourceDir: "templates/sing-a",
+          role: "shared-library",
+          publishable: false,
+        },
+      };
+      const singletonB: SingletonPackage = {
+        nodeId: "b",
+        defaultName: "b",
+        defaultPath: "packages/b",
+        singleton: true,
+        referencePackage: {
+          sourceDir: "templates/sing-b",
+          role: "shared-library",
+          publishable: false,
+        },
+      };
+      const singletonCore: SingletonPackage = {
+        nodeId: "core",
+        defaultName: "core",
+        defaultPath: "packages/core",
+        singleton: true,
+        referencePackage: {
+          sourceDir: "templates/sing-core",
+          role: "shared-library",
+          publishable: false,
+        },
+      };
+      const singletonUnused: SingletonPackage = {
+        nodeId: "unused",
+        defaultName: "unused",
+        defaultPath: "packages/unused",
+        singleton: true,
+        referencePackage: {
+          sourceDir: "templates/sing-unused",
+          role: "shared-library",
+          publishable: false,
+        },
+      };
+
+      const presets: readonly PresetDefinition[] = [
+        definePreset({
+          alias: "app",
+          title: "App",
+          description: "Consumer app depending on singleton A",
+          topology: "configurable-primary-package",
+          nodes: [
+            {
+              nodeId: "app",
+              defaultName: "app",
+              defaultPath: "apps/app",
+              referencePackage: {
+                sourceDir: "templates/app",
+                role: "browser-app",
+                publishable: false,
+              },
+            },
+          ],
+        }),
+      ];
+
+      const workspacePolicy = validateWorkspacePolicy({
+        nodeLinker: "isolated",
+        preferSymlinkedExecutables: true,
+        shellEmulator: true,
+        autoInstallPeers: false,
+        injectWorkspacePackages: false,
+        dedupeInjectedDeps: false,
+        minimumReleaseAge: 1440,
+        minimumReleaseAgeStrict: true,
+      });
+      const source = createWorkspaceSourceContext(hostDir);
+
+      const permutations: readonly (readonly SingletonPackage[])[] = [
+        [singletonA, singletonB, singletonCore, singletonUnused],
+        [singletonUnused, singletonCore, singletonB, singletonA],
+        [singletonB, singletonUnused, singletonA, singletonCore],
+      ];
+
+      const scopeCases: readonly {
+        readonly dir: string;
+        readonly scope?: string;
+        readonly expectedScope: string;
+      }[] = [
+        { dir: "ws-default", expectedScope: "ws-default" },
+        { dir: "ws-demo", scope: "demo", expectedScope: "demo" },
+        { dir: "ws-alt", scope: "@alt-org", expectedScope: "alt-org" },
+      ];
+
+      for (const scopeCase of scopeCases) {
+        const expectedB = `@${scopeCase.expectedScope}/b`;
+        const expectedCore = `@${scopeCase.expectedScope}/core`;
+        const expectedA = `@${scopeCase.expectedScope}/a`;
+        const baselineFiles: Map<string, string> = new Map();
+
+        for (const [index, singletonPackages] of permutations.entries()) {
+          const orderLabel = singletonPackages.map((s) => s.nodeId).join(",");
+          const planned = planProject({
+            cwd: hostDir,
+            dir: scopeCase.dir,
+            ...(scopeCase.scope === undefined
+              ? {}
+              : { scope: scopeCase.scope }),
+            presetSpecs: ["app"],
+            source,
+            workspaceRoot,
+            singletonPackages,
+            presets,
+            workspacePolicy,
+          });
+          assert.equal(
+            planned.ok,
+            true,
+            `Expected valid plan for scope=${scopeCase.expectedScope} order=[${orderLabel}]`,
+          );
+          if (!planned.ok) {
+            return;
+          }
+
+          const instanceA = planned.blueprint.instances.find(
+            (instance) => instance.nodeId === "a",
+          );
+          assert.ok(instanceA);
+          assert.deepStrictEqual(
+            [...instanceA.dependencyBindings.entries()].toSorted(([l], [r]) =>
+              l < r ? -1 : l > r ? 1 : 0,
+            ),
+            [
+              ["@vendor/a", expectedA],
+              ["@vendor/b", expectedB],
+              ["@vendor/core", expectedCore],
+            ],
+            `Unexpected dependencyBindings for scope=${scopeCase.expectedScope} order=[${orderLabel}]`,
+          );
+          assert.equal(
+            instanceA.dependencyBindings.has("@vendor/unused"),
+            false,
+          );
+
+          const projection = buildProjectProjection(planned.blueprint, {
+            source,
+            workspacePolicy,
+          });
+          const filesByPath = new Map(
+            projection.entries.map((entry) => [
+              entry.path,
+              new TextDecoder().decode(entry.content),
+            ]),
+          );
+
+          const pkgA = JSON.parse(
+            filesByPath.get("packages/a/package.json")!,
+          ) as {
+            readonly name: string;
+            readonly scripts: Record<string, string>;
+            readonly dependencies: Record<string, string>;
+            readonly devDependencies: Record<string, string>;
+          };
+          assert.equal(pkgA.name, expectedA);
+          assert.deepStrictEqual(pkgA.dependencies, {
+            [expectedB]: "workspace:*",
+            yaml: "^2.9.0",
+          });
+          assert.deepStrictEqual(pkgA.devDependencies, {
+            [expectedCore]: "workspace:*",
+          });
+          assert.equal(
+            pkgA.scripts.verify,
+            `node -e "console.log('${expectedB}', '@vendor/unused')"`,
+          );
+
+          const turboA = JSON.parse(
+            filesByPath.get("packages/a/turbo.json")!,
+          ) as {
+            readonly tasks: {
+              readonly build: { readonly dependsOn: readonly string[] };
+              readonly lint: { readonly dependsOn: readonly string[] };
+            };
+          };
+          assert.deepStrictEqual(turboA.tasks.build.dependsOn, [
+            `${expectedB}#build`,
+            `${expectedCore}#build`,
+          ]);
+          assert.deepStrictEqual(turboA.tasks.lint.dependsOn, [
+            "@vendor/unused#lint",
+          ]);
+
+          const srcA = filesByPath.get("packages/a/src/index.ts")!;
+          assert.equal(
+            srcA,
+            [
+              `import { b } from "${expectedB}";`,
+              `import { core } from "${expectedCore}";`,
+              'import { parse } from "yaml";',
+              'export const ref = "@vendor/unused";',
+              "export const value = { b, core, parse };",
+              "",
+            ].join("\n"),
+          );
+
+          const rootPkg = JSON.parse(filesByPath.get("package.json")!) as {
+            readonly devDependencies: Record<string, string>;
+          };
+          assert.equal(rootPkg.devDependencies[expectedCore], "workspace:*");
+
+          if (index === 0) {
+            for (const [filePath, content] of filesByPath) {
+              baselineFiles.set(filePath, content);
+            }
+          } else {
+            assert.deepStrictEqual(
+              [...filesByPath.entries()],
+              [...baselineFiles.entries()],
+              `Projected output differed for scope=${scopeCase.expectedScope} order=[${orderLabel}]`,
+            );
+          }
+        }
+      }
+    } finally {
+      rmSync(hostDir, { recursive: true, force: true });
+    }
+  });
+
+  void it("produces identical SourceContext listings, blueprints, and projections regardless of process.cwd()", () => {
+    const hostDir = mkdtempSync(path.join(tmpdir(), "template-cwd-host-"));
+    const snapshotDir = mkdtempSync(path.join(tmpdir(), "template-cwd-snap-"));
+    const outDir = mkdtempSync(path.join(tmpdir(), "template-cwd-out-"));
+    const unrelatedDir = mkdtempSync(
+      path.join(tmpdir(), "template-cwd-empty-"),
+    );
+    const originalCwd = process.cwd();
+    const decoder = new TextDecoder();
+
+    const snapshotProjection = (
+      source: ReturnType<typeof createWorkspaceSourceContext>,
+      policy: WorkspacePolicy,
+      workspaceRoot: WorkspaceRoot,
+      singletons: readonly SingletonPackage[],
+      presets: readonly PresetDefinition[],
+    ) => {
+      const listed = source.listPackageFiles("templates/lib").map((file) => ({
+        relativePath: file.relativePath,
+        executable: file.executable,
+        content: decoder.decode(file.content),
+      }));
+      const planned = planProject({
+        cwd: outDir,
+        dir: "demo",
+        presetSpecs: ["lib:utils"],
+        source,
+        workspaceRoot,
+        singletonPackages: singletons,
+        presets,
+        workspacePolicy: policy,
+      });
+      assert.equal(planned.ok, true);
+      if (!planned.ok) {
+        throw new Error("Expected planning to succeed.");
+      }
+      const projection = buildProjectProjection(planned.blueprint, {
+        source,
+        workspacePolicy: policy,
+      });
+      return {
+        listed,
+        targetDir: planned.blueprint.targetDir,
+        instancePaths: planned.blueprint.instances.map((item) => item.path),
+        entries: projection.entries.map((entry) => ({
+          path: entry.path,
+          executable: entry.executable,
+          content: decoder.decode(entry.content),
+        })),
+      };
+    };
+
+    try {
+      const { workspaceRoot, singletons } = createBaseWorkspaceAssets(hostDir, {
+        useCatalogVersions: false,
+      });
+      const libDir = path.join(hostDir, "templates", "lib");
+      mkdirSync(path.join(libDir, "src"), { recursive: true });
+      writeJson(path.join(libDir, "package.json"), {
+        name: "custom-lib-template",
+        version: "0.0.0",
+        type: "module",
+        exports: { ".": "./src/index.ts" },
+        scripts: { build: "echo build" },
+      });
+      writeJson(path.join(libDir, "turbo.json"), {
+        extends: ["//"],
+        tags: ["library"],
+        tasks: {
+          build: { dependsOn: ["^build"], outputs: ["dist/**"], tags: [] },
+        },
+      });
+      writeFileSync(
+        path.join(libDir, "src", "index.ts"),
+        "export const answer = 42;\n",
+      );
+
+      const workspacePolicy = validateWorkspacePolicy({
+        catalog: { turbo: "^2.11.17" },
+        catalogs: {},
+        overrides: {},
+        allowBuilds: { esbuild: true },
+        minimumReleaseAge: 1440,
+        minimumReleaseAgeStrict: true,
+        minimumReleaseAgeExclude: ["@boringparts/*"],
+        nodeLinker: "isolated",
+        preferSymlinkedExecutables: true,
+        shellEmulator: true,
+        autoInstallPeers: false,
+        injectWorkspacePackages: false,
+        dedupeInjectedDeps: false,
+        syncInjectedDepsAfterScripts: ["build"],
+      });
+
+      const presets: readonly PresetDefinition[] = [
+        definePreset({
+          alias: "lib",
+          title: "Lib",
+          description: "Minimal library preset",
+          topology: "configurable-primary-package",
+          nodes: [
+            {
+              nodeId: "lib",
+              defaultName: "lib",
+              defaultPath: "packages/lib",
+              referencePackage: {
+                sourceDir: "templates/lib",
+                role: "shared-library",
+                publishable: false,
+              },
+            },
+          ],
+        }),
+      ];
+
+      const baselineWorkspace = snapshotProjection(
+        createWorkspaceSourceContext(hostDir),
+        workspacePolicy,
+        workspaceRoot,
+        singletons,
+        presets,
+      );
+      assert.equal(baselineWorkspace.targetDir, path.join(outDir, "demo"));
+      assert.ok(
+        baselineWorkspace.entries.some(
+          (entry) =>
+            entry.path === "packages/utils/src/index.ts" &&
+            entry.content === "export const answer = 42;\n",
+        ),
+      );
+
+      writeTemplateSnapshot(snapshotDir, {
+        source: createWorkspaceSourceContext(hostDir),
+        workspaceRoot,
+        singletonPackages: singletons,
+        presets,
+        workspacePolicy,
+      });
+
+      const baselinePackagedSource = createPackagedSourceContext(snapshotDir);
+      const baselinePackaged = snapshotProjection(
+        baselinePackagedSource,
+        baselinePackagedSource.readWorkspacePolicy(),
+        workspaceRoot,
+        singletons,
+        presets,
+      );
+
+      process.chdir(unrelatedDir);
+      try {
+        const shiftedWorkspace = snapshotProjection(
+          createWorkspaceSourceContext(hostDir),
+          workspacePolicy,
+          workspaceRoot,
+          singletons,
+          presets,
+        );
+        const shiftedPackagedSource = createPackagedSourceContext(snapshotDir);
+        const shiftedPackaged = snapshotProjection(
+          shiftedPackagedSource,
+          shiftedPackagedSource.readWorkspacePolicy(),
+          workspaceRoot,
+          singletons,
+          presets,
+        );
+
+        assert.deepStrictEqual(shiftedWorkspace, baselineWorkspace);
+        assert.deepStrictEqual(shiftedPackaged, baselinePackaged);
+      } finally {
+        process.chdir(originalCwd);
+      }
+    } finally {
+      process.chdir(originalCwd);
+      rmSync(hostDir, { recursive: true, force: true });
+      rmSync(snapshotDir, { recursive: true, force: true });
+      rmSync(outDir, { recursive: true, force: true });
+      rmSync(unrelatedDir, { recursive: true, force: true });
     }
   });
 });
