@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -985,6 +991,153 @@ void describe("summarizePresets and planProject primitives", () => {
           );
         }
       }
+    } finally {
+      rmSync(baseDir, { recursive: true, force: true });
+    }
+  });
+
+  void it("rejects ancestor path conflicts in declared resources without writing to disk and allows adjacent paths", () => {
+    const baseDir = mkdtempSync(path.join(tmpdir(), "template-ancestor-plan-"));
+    try {
+      const { workspaceRoot, presets } = createSyntheticWorkspace(baseDir);
+      const source = createWorkspaceSourceContext(baseDir);
+
+      // 1. Root resource "packages" conflicts with subpackage "packages/my-bin".
+      const rootFileVsSubpackage = planProject({
+        cwd: baseDir,
+        dir: "conflict-root-ws",
+        presetSpecs: ["cli:my-bin"],
+        source,
+        workspaceRoot: {
+          ...workspaceRoot,
+          resources: [
+            ...(workspaceRoot.resources ?? []),
+            { sourcePath: "resources/gitignore", targetPath: "packages" },
+          ],
+        },
+        presets,
+      });
+      assert.equal(rootFileVsSubpackage.ok, false);
+      if (!rootFileVsSubpackage.ok) {
+        assert.deepStrictEqual(rootFileVsSubpackage.issues, [
+          {
+            code: "DIRECTORY_OWNERSHIP_VIOLATION",
+            message:
+              'Workspace root resource "packages" conflicts with subpackage directory "packages/my-bin".',
+          },
+        ]);
+      }
+      assert.equal(existsSync(path.join(baseDir, "conflict-root-ws")), false);
+
+      // 2. Root resources conflict with each other in both declaration orders.
+      for (const targets of [
+        ["cfg", "cfg/nested.json"],
+        ["cfg/nested.json", "cfg"],
+      ] as const) {
+        const result = planProject({
+          cwd: baseDir,
+          dir: "conflict-res-ws",
+          presetSpecs: ["shared"],
+          source,
+          workspaceRoot: {
+            ...workspaceRoot,
+            resources: [
+              ...(workspaceRoot.resources ?? []),
+              ...targets.map((targetPath) => ({
+                sourcePath: "resources/gitignore",
+                targetPath,
+              })),
+            ],
+          },
+          presets,
+        });
+        assert.equal(
+          result.ok,
+          false,
+          `Expected root resource conflict for ${targets.join(" vs ")}`,
+        );
+        if (!result.ok) {
+          assert.equal(
+            result.issues.some(
+              (issue) => issue.code === "DIRECTORY_OWNERSHIP_VIOLATION",
+            ),
+            true,
+          );
+        }
+      }
+
+      // 3. Subpackage resources conflict with each other in both declaration orders.
+      for (const targets of [
+        ["assets", "assets/logo.txt"],
+        ["assets/logo.txt", "assets"],
+      ] as const) {
+        const subConflictPreset = definePreset({
+          alias: "sub-conflict",
+          title: "Sub Conflict",
+          description: "Subpackage with conflicting resources",
+          topology: "configurable-primary-package",
+          nodes: [
+            {
+              nodeId: "sub",
+              defaultName: "sub",
+              defaultPath: "packages/sub",
+              referencePackage: {
+                sourceDir: "shared",
+                role: "shared-library",
+                publishable: false,
+                resources: targets.map((targetPath) => ({
+                  sourcePath: "package.json",
+                  targetPath,
+                })),
+              },
+            },
+          ],
+        });
+        const result = planProject({
+          cwd: baseDir,
+          dir: "sub-conflict-ws",
+          presetSpecs: ["sub-conflict"],
+          source,
+          workspaceRoot,
+          presets: [subConflictPreset],
+        });
+        assert.equal(
+          result.ok,
+          false,
+          `Expected subpackage resource conflict for ${targets.join(" vs ")}`,
+        );
+        if (!result.ok) {
+          assert.equal(
+            result.issues.some(
+              (issue) => issue.code === "DIRECTORY_OWNERSHIP_VIOLATION",
+            ),
+            true,
+          );
+        }
+      }
+
+      // 4. Valid adjacent paths ("packages-extra", "packages/extra.txt", sibling "cfg/*.json") pass.
+      const adjacentPlan = planProject({
+        cwd: baseDir,
+        dir: "adjacent-ws",
+        presetSpecs: ["cli:my-bin"],
+        source,
+        workspaceRoot: {
+          ...workspaceRoot,
+          resources: [
+            ...(workspaceRoot.resources ?? []),
+            { sourcePath: "resources/gitignore", targetPath: "packages-extra" },
+            {
+              sourcePath: "resources/gitignore",
+              targetPath: "packages/extra.txt",
+            },
+            { sourcePath: "resources/gitignore", targetPath: "cfg/a.json" },
+            { sourcePath: "resources/gitignore", targetPath: "cfg/b.json" },
+          ],
+        },
+        presets,
+      });
+      assert.equal(adjacentPlan.ok, true);
     } finally {
       rmSync(baseDir, { recursive: true, force: true });
     }
