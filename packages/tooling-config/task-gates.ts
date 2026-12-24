@@ -186,7 +186,6 @@ function protectedVerificationTask(task: TurboTask): boolean {
     task.name.startsWith("test:") ||
     task.name === "lint" ||
     task.name === "typecheck" ||
-    task.name === "verule" ||
     task.name === "format:check"
   );
 }
