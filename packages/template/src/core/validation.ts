@@ -433,25 +433,32 @@ export function planProject(request: PlanProjectRequest): PlanProjectResult {
   const plannedNodes: MutablePlannedNode[] = [];
   const singletonBindings = new Map<string, string>();
 
-  for (const singleton of request.singletonPackages ?? []) {
-    const refPackageName = resolveAndValidateSourcePackageName({
-      source: request.source,
-      sourceDir: singleton.referencePackage.sourceDir,
-      declaredPackageName: singleton.referencePackage.packageName,
-      ownerLabel: `Singleton "${singleton.nodeId}"`,
-      issues,
-    });
-    const packageName = `@${resolvedScope}/${singleton.defaultName}`;
-    if (packageName.length > maxNpmPackageNameLength) {
-      issues.push({
-        code:
-          request.scope !== undefined
-            ? "INVALID_PACKAGE_SCOPE"
-            : "INVALID_REPOSITORY_SCOPE",
-        message: `Scoped package name "${packageName}" exceeds ${String(maxNpmPackageNameLength)} characters.`,
+  // Build the complete singleton map first so inter-singleton references are order-independent.
+  const resolvedSingletons = (request.singletonPackages ?? []).map(
+    (singleton) => {
+      const refPackageName = resolveAndValidateSourcePackageName({
+        source: request.source,
+        sourceDir: singleton.referencePackage.sourceDir,
+        declaredPackageName: singleton.referencePackage.packageName,
+        ownerLabel: `Singleton "${singleton.nodeId}"`,
+        issues,
       });
-    }
-    singletonBindings.set(refPackageName, packageName);
+      const packageName = `@${resolvedScope}/${singleton.defaultName}`;
+      if (packageName.length > maxNpmPackageNameLength) {
+        issues.push({
+          code:
+            request.scope !== undefined
+              ? "INVALID_PACKAGE_SCOPE"
+              : "INVALID_REPOSITORY_SCOPE",
+          message: `Scoped package name "${packageName}" exceeds ${String(maxNpmPackageNameLength)} characters.`,
+        });
+      }
+      singletonBindings.set(refPackageName, packageName);
+      return { singleton, refPackageName, packageName };
+    },
+  );
+
+  for (const { singleton, refPackageName, packageName } of resolvedSingletons) {
     const dependencyBindings = new Map<string, string>();
     bindDeclaredSingletons(
       request.source,

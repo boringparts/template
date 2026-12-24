@@ -52,9 +52,14 @@ function createSyntheticWorkspace(baseDir: string): {
     name: "@acme/cli-a",
     bin: { "ref-cli": "./dist/cli.js" },
   });
-  writeJson(path.join(baseDir, "cli-b", "package.json"), {
-    name: "@acme/cli-b",
-    bin: { "other-cli": "./dist/cli.js" },
+  // Two CLI tools with distinct multi-entry bins sharing only "shared-cmd"
+  writeJson(path.join(baseDir, "cli-multi-a", "package.json"), {
+    name: "@acme/cli-multi-a",
+    bin: { "shared-cmd": "./dist/a.js", "alpha-aux": "./dist/a-aux.js" },
+  });
+  writeJson(path.join(baseDir, "cli-multi-b", "package.json"), {
+    name: "@acme/cli-multi-b",
+    bin: { "shared-cmd": "./dist/b.js", "beta-aux": "./dist/b-aux.js" },
   });
 
   // Shared library, node library, browser app, runtime service, native package
@@ -177,17 +182,35 @@ function createSyntheticWorkspace(baseDir: string): {
       ],
     }),
     definePreset({
-      alias: "cli-other",
-      title: "Other CLI",
-      description: "Other CLI tool",
+      alias: "cli-multi-a",
+      title: "Multi CLI A",
+      description: "Multi-entry CLI tool A",
       topology: "configurable-primary-package",
       nodes: [
         {
-          nodeId: "cli",
-          defaultName: "tool",
-          defaultPath: "packages/other-tool",
+          nodeId: "cli-multi-a",
+          defaultName: "alpha",
+          defaultPath: "packages/alpha",
           referencePackage: {
-            sourceDir: "cli-b",
+            sourceDir: "cli-multi-a",
+            role: "cli-tool",
+            publishable: true,
+          },
+        },
+      ],
+    }),
+    definePreset({
+      alias: "cli-multi-b",
+      title: "Multi CLI B",
+      description: "Multi-entry CLI tool B",
+      topology: "configurable-primary-package",
+      nodes: [
+        {
+          nodeId: "cli-multi-b",
+          defaultName: "beta",
+          defaultPath: "packages/beta",
+          referencePackage: {
+            sourceDir: "cli-multi-b",
             role: "cli-tool",
             publishable: true,
           },
@@ -280,14 +303,11 @@ void describe("summarizePresets and planProject primitives", () => {
     }
   });
 
-  void it("enforces the 6-role link matrix, reserved paths, bin conflicts, packageName mismatches, and environment deduplication/conflicts", () => {
-    const baseDir = mkdtempSync(path.join(tmpdir(), "template-plan-"));
+  void it("enforces the complete 6x6 PackageRole directed link matrix through planProject and canLinkRoles", () => {
+    const baseDir = mkdtempSync(path.join(tmpdir(), "template-role-matrix-"));
     try {
-      const { workspaceRoot, presets, workspacePolicy } =
-        createSyntheticWorkspace(baseDir);
+      const { workspaceRoot } = createSyntheticWorkspace(baseDir);
       const source = createWorkspaceSourceContext(baseDir);
-
-      // 6-role matrix checks
       const roles: readonly PackageRole[] = [
         "cli-tool",
         "runtime-service",
@@ -296,15 +316,225 @@ void describe("summarizePresets and planProject primitives", () => {
         "node-library",
         "native-package",
       ];
-      for (const consumer of roles) {
-        assert.equal(canLinkRoles(consumer, "native-package"), false);
-        assert.equal(canLinkRoles("native-package", consumer), false);
+      const expectedMatrix: Readonly<
+        Record<PackageRole, Readonly<Record<PackageRole, boolean>>>
+      > = {
+        "cli-tool": {
+          "cli-tool": false,
+          "runtime-service": false,
+          "browser-app": false,
+          "shared-library": true,
+          "node-library": true,
+          "native-package": false,
+        },
+        "runtime-service": {
+          "cli-tool": false,
+          "runtime-service": false,
+          "browser-app": false,
+          "shared-library": true,
+          "node-library": true,
+          "native-package": false,
+        },
+        "browser-app": {
+          "cli-tool": false,
+          "runtime-service": false,
+          "browser-app": false,
+          "shared-library": true,
+          "node-library": false,
+          "native-package": false,
+        },
+        "shared-library": {
+          "cli-tool": false,
+          "runtime-service": false,
+          "browser-app": false,
+          "shared-library": true,
+          "node-library": false,
+          "native-package": false,
+        },
+        "node-library": {
+          "cli-tool": false,
+          "runtime-service": false,
+          "browser-app": false,
+          "shared-library": true,
+          "node-library": true,
+          "native-package": false,
+        },
+        "native-package": {
+          "cli-tool": false,
+          "runtime-service": false,
+          "browser-app": false,
+          "shared-library": false,
+          "node-library": false,
+          "native-package": false,
+        },
+      };
+
+      for (const consumerRole of roles) {
+        for (const providerRole of roles) {
+          const expected = expectedMatrix[consumerRole][providerRole];
+          const edge = `${consumerRole} -> ${providerRole}`;
+          assert.equal(
+            canLinkRoles(consumerRole, providerRole),
+            expected,
+            `canLinkRoles mismatch for ${edge}`,
+          );
+
+          const result = planProject({
+            cwd: baseDir,
+            dir: "role-matrix-ws",
+            presetSpecs: ["consumer", "provider"],
+            linkSpecs: ["packages/consumer:packages/provider"],
+            source,
+            workspaceRoot,
+            presets: [
+              definePreset({
+                alias: "consumer",
+                title: "Consumer",
+                description: `Consumer (${consumerRole})`,
+                topology: "configurable-primary-package",
+                nodes: [
+                  {
+                    nodeId: "consumer",
+                    defaultName: "consumer",
+                    defaultPath: "packages/consumer",
+                    referencePackage: {
+                      sourceDir: "shared",
+                      role: consumerRole,
+                      publishable: false,
+                    },
+                  },
+                ],
+              }),
+              definePreset({
+                alias: "provider",
+                title: "Provider",
+                description: `Provider (${providerRole})`,
+                topology: "configurable-primary-package",
+                nodes: [
+                  {
+                    nodeId: "provider",
+                    defaultName: "provider",
+                    defaultPath: "packages/provider",
+                    referencePackage: {
+                      sourceDir: "node-lib",
+                      role: providerRole,
+                      publishable: false,
+                    },
+                  },
+                ],
+              }),
+            ],
+          });
+
+          if (expected) {
+            assert.equal(
+              result.ok,
+              true,
+              `Expected legal link ${edge} to succeed`,
+            );
+            if (result.ok) {
+              assert.deepStrictEqual(result.blueprint.links, [
+                {
+                  consumerPath: "packages/consumer",
+                  providerPath: "packages/provider",
+                  consumerPackageName: "@role-matrix-ws/consumer",
+                  providerPackageName: "@role-matrix-ws/provider",
+                },
+              ]);
+            }
+          } else {
+            assert.equal(
+              result.ok,
+              false,
+              `Expected illegal link ${edge} to fail`,
+            );
+            if (!result.ok) {
+              assert.deepStrictEqual(
+                result.issues,
+                [
+                  {
+                    code: "UNSUPPORTED_LINK",
+                    message: `Package "packages/consumer" (${consumerRole}) cannot link to "packages/provider" (${providerRole}).`,
+                  },
+                ],
+                `Expected ${edge} to fail solely due to role link validation`,
+              );
+            }
+          }
+        }
       }
-      assert.equal(canLinkRoles("browser-app", "shared-library"), true);
-      assert.equal(canLinkRoles("browser-app", "node-library"), false);
-      assert.equal(canLinkRoles("cli-tool", "node-library"), true);
-      assert.equal(canLinkRoles("runtime-service", "node-library"), true);
-      assert.equal(canLinkRoles("node-library", "node-library"), true);
+    } finally {
+      rmSync(baseDir, { recursive: true, force: true });
+    }
+  });
+
+  void it("reports CLI bin conflicts independently when package names and paths are distinct", () => {
+    const baseDir = mkdtempSync(path.join(tmpdir(), "template-bin-conflict-"));
+    try {
+      const { workspaceRoot, presets } = createSyntheticWorkspace(baseDir);
+      const source = createWorkspaceSourceContext(baseDir);
+
+      // Multi-entry vs multi-entry: distinct names (@bin-conflict-ws/alpha vs @bin-conflict-ws/beta) and paths
+      const multiBinConflict = planProject({
+        cwd: baseDir,
+        dir: "bin-conflict-ws",
+        presetSpecs: ["cli-multi-a", "cli-multi-b"],
+        source,
+        workspaceRoot,
+        presets,
+      });
+      assert.equal(multiBinConflict.ok, false);
+      if (!multiBinConflict.ok) {
+        assert.deepStrictEqual(multiBinConflict.issues, [
+          {
+            code: "CONFLICTING_PACKAGE_IDENTITY",
+            message:
+              'Duplicate CLI command name "shared-cmd" across "packages/alpha" and "packages/beta".',
+          },
+        ]);
+      }
+
+      // Single-entry (renamed to leafName) vs multi-entry: distinct names and paths
+      const mixedBinConflict = planProject({
+        cwd: baseDir,
+        dir: "bin-conflict-ws",
+        presetSpecs: ["cli:shared-cmd:packages/single-cli", "cli-multi-b"],
+        source,
+        workspaceRoot,
+        presets,
+      });
+      assert.equal(mixedBinConflict.ok, false);
+      if (!mixedBinConflict.ok) {
+        assert.deepStrictEqual(mixedBinConflict.issues, [
+          {
+            code: "CONFLICTING_PACKAGE_IDENTITY",
+            message:
+              'Duplicate CLI command name "shared-cmd" across "packages/single-cli" and "packages/beta".',
+          },
+        ]);
+      }
+
+      // Control: distinct names, paths, and bin keys succeed
+      const disjointBins = planProject({
+        cwd: baseDir,
+        dir: "bin-conflict-ws",
+        presetSpecs: ["cli:unique-cmd:packages/single-cli", "cli-multi-b"],
+        source,
+        workspaceRoot,
+        presets,
+      });
+      assert.equal(disjointBins.ok, true);
+    } finally {
+      rmSync(baseDir, { recursive: true, force: true });
+    }
+  });
+
+  void it("enforces duplicate identity, reserved paths, packageName mismatches, and environment deduplication/conflicts", () => {
+    const baseDir = mkdtempSync(path.join(tmpdir(), "template-plan-"));
+    try {
+      const { workspaceRoot, presets, workspacePolicy } =
+        createSyntheticWorkspace(baseDir);
+      const source = createWorkspaceSourceContext(baseDir);
 
       // Valid plan with environment layer deduplication across web + api
       const validPlan = planProject({
@@ -331,22 +561,44 @@ void describe("summarizePresets and planProject primitives", () => {
         );
       }
 
-      // Single-entry bin collision (two CLIs with same leaf name `tool`)
-      const binCollision = planProject({
+      // Duplicate package name with distinct paths
+      const duplicateName = planProject({
         cwd: baseDir,
-        dir: "bin-conflict-ws",
-        presetSpecs: ["cli", "cli-other"],
+        dir: "dup-name-ws",
+        presetSpecs: ["shared:dup:packages/one", "shared:dup:packages/two"],
         source,
         workspaceRoot,
         presets,
       });
-      assert.equal(binCollision.ok, false);
-      if (!binCollision.ok) {
-        assert.ok(
-          binCollision.issues.some(
-            (i) => i.code === "CONFLICTING_PACKAGE_IDENTITY",
-          ),
-        );
+      assert.equal(duplicateName.ok, false);
+      if (!duplicateName.ok) {
+        assert.deepStrictEqual(duplicateName.issues, [
+          {
+            code: "CONFLICTING_PACKAGE_IDENTITY",
+            message:
+              'Duplicate package name "@dup-name-ws/dup" at "packages/one" and "packages/two".',
+          },
+        ]);
+      }
+
+      // Duplicate package path with distinct names
+      const duplicatePath = planProject({
+        cwd: baseDir,
+        dir: "dup-path-ws",
+        presetSpecs: ["shared:one:packages/same", "shared:two:packages/same"],
+        source,
+        workspaceRoot,
+        presets,
+      });
+      assert.equal(duplicatePath.ok, false);
+      if (!duplicatePath.ok) {
+        assert.deepStrictEqual(duplicatePath.issues, [
+          {
+            code: "CONFLICTING_PACKAGE_IDENTITY",
+            message:
+              'Duplicate package path "packages/same" for "@dup-path-ws/one" and "@dup-path-ws/two".',
+          },
+        ]);
       }
 
       // Reserved package path (dist/ is in root gitignore) and dot-prefixed hidden dir
@@ -635,6 +887,104 @@ void describe("summarizePresets and planProject primitives", () => {
         presets,
       });
       assert.equal(explicitSafePathPlan.ok, true);
+    } finally {
+      rmSync(baseDir, { recursive: true, force: true });
+    }
+  });
+
+  void it("reports unknown presets, syntax errors, fixed topology overrides, invalid scopes, and dot-prefixed reserved paths", () => {
+    const baseDir = mkdtempSync(path.join(tmpdir(), "template-req-errors-"));
+    try {
+      const { workspaceRoot, presets } = createSyntheticWorkspace(baseDir);
+      const source = createWorkspaceSourceContext(baseDir);
+
+      const cases: readonly {
+        readonly label: string;
+        readonly dir: string;
+        readonly scope?: string;
+        readonly presetSpecs: readonly string[];
+        readonly linkSpecs?: readonly string[];
+        readonly expectedCode: string;
+      }[] = [
+        {
+          label: "unknown preset",
+          dir: "valid-ws",
+          presetSpecs: ["missing-preset"],
+          expectedCode: "PRESET_UNKNOWN",
+        },
+        {
+          label: "empty preset list",
+          dir: "valid-ws",
+          presetSpecs: [],
+          expectedCode: "INVALID_PRESET_SPEC",
+        },
+        {
+          label: "malformed preset spec",
+          dir: "valid-ws",
+          presetSpecs: ["shared:"],
+          expectedCode: "INVALID_PRESET_SPEC",
+        },
+        {
+          label: "fixed topology override",
+          dir: "valid-ws",
+          presetSpecs: ["stack:custom"],
+          expectedCode: "FIXED_TOPOLOGY_OVERRIDE",
+        },
+        {
+          label: "malformed link spec",
+          dir: "valid-ws",
+          presetSpecs: ["shared"],
+          linkSpecs: ["bad-link-syntax"],
+          expectedCode: "INVALID_LINK_SPEC",
+        },
+        {
+          label: "invalid explicit scope",
+          dir: "valid-ws",
+          scope: "Bad Scope",
+          presetSpecs: ["shared"],
+          expectedCode: "INVALID_PACKAGE_SCOPE",
+        },
+        {
+          label: "invalid repository default scope",
+          dir: "Invalid_Repo",
+          presetSpecs: ["shared"],
+          expectedCode: "INVALID_REPOSITORY_SCOPE",
+        },
+        {
+          label: "dot-prefixed reserved path",
+          dir: "valid-ws",
+          presetSpecs: ["shared:helper:.hidden/helper"],
+          expectedCode: "RESERVED_PACKAGE_PATH",
+        },
+      ];
+
+      for (const testCase of cases) {
+        const result = planProject({
+          cwd: baseDir,
+          dir: testCase.dir,
+          ...(testCase.scope === undefined ? {} : { scope: testCase.scope }),
+          presetSpecs: testCase.presetSpecs,
+          ...(testCase.linkSpecs === undefined
+            ? {}
+            : { linkSpecs: testCase.linkSpecs }),
+          source,
+          workspaceRoot,
+          presets,
+        });
+        assert.equal(result.ok, false, testCase.label);
+        if (!result.ok) {
+          assert.equal(
+            result.issues.length,
+            1,
+            `${testCase.label}: expected single issue, got ${JSON.stringify(result.issues)}`,
+          );
+          assert.equal(
+            result.issues[0]?.code,
+            testCase.expectedCode,
+            testCase.label,
+          );
+        }
+      }
     } finally {
       rmSync(baseDir, { recursive: true, force: true });
     }
