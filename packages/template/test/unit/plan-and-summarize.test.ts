@@ -36,9 +36,9 @@ function createSyntheticWorkspace(baseDir: string): {
     name: "@acme/root",
     private: true,
     scripts: { check: "node scripts/check.ts" },
-    devDependencies: { turbo: "^2.11.13" },
+    devDependencies: { turbo: "^2.11.17" },
     devEngines: { runtime: { name: "node", version: "24.0.0" } },
-    packageManager: "pnpm@12.25.1",
+    packageManager: "pnpm@12.30.1",
   });
   writeJson(path.join(baseDir, "root", "turbo.json"), {
     tasks: { lint: { tags: ["quality:light"] } },

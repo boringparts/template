@@ -72,12 +72,12 @@ function createBaseWorkspaceAssets(
     },
     devDependencies: {
       "custom-tooling-pkg": "workspace:*",
-      turbo: options.useCatalogVersions ? "catalog:" : "^2.11.13",
+      turbo: options.useCatalogVersions ? "catalog:" : "^2.11.17",
     },
     devEngines: {
       runtime: { name: "node", version: "24.0.0", onFail: "download" },
     },
-    packageManager: "pnpm@12.25.1",
+    packageManager: "pnpm@12.30.1",
   });
   writeJson(path.join(rootDir, "turbo.json"), {
     extends: ["//"],
@@ -362,7 +362,7 @@ void describe("Synthetic consumer matrix", () => {
           "packages:",
           "  - packages/*",
           "catalog:",
-          "  turbo: ^2.11.13",
+          "  turbo: ^2.11.17",
           "  yaml: ^2.9.0",
           "  unused-dep: ^9.9.9",
           "  host-exempt: ^0.1.0",
@@ -678,7 +678,7 @@ void describe("Synthetic consumer matrix", () => {
         readonly minimumReleaseAgeExclude: readonly string[];
       };
       assert.deepStrictEqual(generatedWorkspace.catalog, {
-        turbo: "^2.11.13",
+        turbo: "^2.11.17",
         yaml: "^2.9.0",
       });
       assert.deepStrictEqual(generatedWorkspace.catalogs, {
@@ -789,10 +789,10 @@ void describe("Synthetic consumer matrix", () => {
         scripts: { check: "node scripts/check.ts" },
         devDependencies: {
           "@vendor/core": "workspace:*",
-          turbo: "^2.11.13",
+          turbo: "^2.11.17",
         },
         devEngines: { runtime: { name: "node", version: "24.0.0" } },
-        packageManager: "pnpm@12.25.1",
+        packageManager: "pnpm@12.30.1",
       });
       writeJson(path.join(rootDir, "turbo.json"), {
         tasks: {
@@ -1237,7 +1237,7 @@ void describe("Synthetic consumer matrix", () => {
       );
 
       const workspacePolicy = validateWorkspacePolicy({
-        catalog: { turbo: "^2.11.13" },
+        catalog: { turbo: "^2.11.17" },
         catalogs: {},
         overrides: {},
         allowBuilds: { esbuild: true },

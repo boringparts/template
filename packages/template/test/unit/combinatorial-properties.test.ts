@@ -413,7 +413,7 @@ function materializeScenarioFixtures(
     scripts: { check: "node scripts/check.ts" },
     devDependencies: rootDevDeps,
     devEngines: { runtime: { name: "node", version: "24.0.0" } },
-    packageManager: "pnpm@12.25.1",
+    packageManager: "pnpm@12.30.1",
   });
   writeJson(path.join(rootDir, "turbo.json"), {
     tasks: {
@@ -919,8 +919,8 @@ void describe("Combinatorial property checks for planProject and buildProjectPro
     const baseDir = mkdtempSync(path.join(tmpdir(), "template-prop-"));
     const workspacePolicy = validateWorkspacePolicy({
       catalog: {
-        "@changesets/cli": "^3.1.0",
-        turbo: "^2.11.13",
+        "@changesets/cli": "^3.2.0",
+        turbo: "^2.11.17",
         yaml: "^2.9.0",
         "unused-pkg": "^9.9.9",
       },

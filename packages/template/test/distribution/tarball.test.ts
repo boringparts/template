@@ -485,10 +485,10 @@ function createCommonTemplates(baseDir, useCatalogVersions) {
     scripts: { lint: "oxlint ." },
     devDependencies: {
       "synth-tooling": "workspace:*",
-      turbo: useCatalogVersions ? "catalog:" : "^2.11.13",
+      turbo: useCatalogVersions ? "catalog:" : "^2.11.17",
     },
     devEngines: { runtime: { name: "node", version: "24.0.0" } },
-    packageManager: "pnpm@12.25.1",
+    packageManager: "pnpm@12.30.1",
   });
   writeJson(path.join(rootTpl, "turbo.json"), {
     tasks: { lint: { tags: ["quality:light"] } },
@@ -649,7 +649,7 @@ writeFileSync(
     "packages:",
     "  - packages/*",
     "catalog:",
-    "  turbo: ^2.11.13",
+    "  turbo: ^2.11.17",
     "  yaml: ^2.9.0",
     "  unused-dep: ^9.9.9",
     "catalogs:",
@@ -734,7 +734,7 @@ assert.equal(
 assert.deepStrictEqual(
   readPnpmWorkspaceCatalog(path.join(monoTargetDir, "pnpm-workspace.yaml")),
   {
-    catalog: { turbo: "^2.11.13", yaml: "^2.9.0" },
+    catalog: { turbo: "^2.11.17", yaml: "^2.9.0" },
     catalogs: { "node-24": { "@types/node": "~24.0.0" } },
     overrides: { "yaml>sub": "^1.2.3" },
   },
